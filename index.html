@@ -120,10 +120,27 @@ async function loadWeather() {
   }
 }
 
+// 現在地の大まかな住所（都道府県・市区町村）
+async function loadAddress() {
+  const url = "https://api.bigdatacloud.net/data/reverse-geocode-client"
+    + `?latitude=${place.lat}&longitude=${place.lon}&localityLanguage=ja`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(res.status);
+    const a = await res.json();
+    const parts = [a.principalSubdivision, a.city, a.locality].filter(Boolean);
+    place.name = [...new Set(parts)].join(" ") || "現在地";
+  } catch (e) {} // 取得できないときは「現在地」のまま
+}
+
 function locate() {
   if (!navigator.geolocation) return loadWeather();
   navigator.geolocation.getCurrentPosition(
-    p => { place = { lat:p.coords.latitude, lon:p.coords.longitude, name:"現在地" }; loadWeather(); },
+    async p => {
+      place = { lat:p.coords.latitude, lon:p.coords.longitude, name:"現在地" };
+      await loadAddress();
+      loadWeather();
+    },
     () => loadWeather(),
     { timeout:10000 }
   );
