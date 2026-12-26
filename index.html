@@ -30,9 +30,22 @@
     #temp { font-size:18vw; } #sky { font-size:7vw; } #detail, #place { font-size:4vw; }
     nav { grid-column:auto; flex-wrap:wrap; } nav a { flex:1 1 40%; }
   }
+  /* ===== 背景スライドショー ===== */
+  body { background:transparent; }
+  .bg { position:fixed; inset:0; z-index:-1; background:center / cover no-repeat; opacity:0; transition:opacity 2s; }
+  .bg.show { opacity:1; }
+  main { text-shadow:0 1px 6px #000; }
+  #tools { position:fixed; top:max(8px, env(safe-area-inset-top)); right:max(12px, env(safe-area-inset-right)); display:flex; gap:6px; opacity:.6; }
+  #tools label, #tools button { padding:6px 10px; border:0; border-radius:10px; background:var(--key); color:var(--ink); font:13px ui-rounded, sans-serif; }
 </style>
 </head>
 <body>
+<div class="bg"></div>
+<div class="bg"></div>
+<div id="tools">
+  <label>写真を追加<input id="pick" type="file" accept="image/*" multiple hidden></label>
+  <button id="clear">写真を削除</button>
+</div>
 <main id="screen">
   <section class="clock">
     <div id="time">--:--</div>
@@ -134,6 +147,86 @@ setInterval(loadWeather, 15 * 60000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) { tick(); loadWeather(); keepAwake(); }
 });
+
+// ===== 背景スライドショー（写真はこのiPhone内にだけ保存） =====
+const SLIDE_SECONDS = 60; // 切り替え間隔（秒）
+const DARKNESS = 0.45;    // 写真を暗くする度合い（0〜1）
+const layers = document.querySelectorAll(".bg");
+let photos = [], index = 0, front = 0, timer;
+indexedDB.deleteDatabase("desk-music"); // 以前の音楽データを消す
+
+const dbReady = new Promise((ok, ng) => {
+  const req = indexedDB.open("desk-photos", 1);
+  req.onupgradeneeded = () => req.result.createObjectStore("photos", { autoIncrement:true });
+  req.onsuccess = () => ok(req.result);
+  req.onerror = () => ng(req.error);
+});
+
+async function store(mode, work) {
+  const db = await dbReady;
+  return new Promise((ok, ng) => {
+    const tx = db.transaction("photos", mode);
+    const req = work(tx.objectStore("photos"));
+    tx.oncomplete = () => ok(req && req.result);
+    tx.onerror = tx.onabort = () => ng(tx.error);
+  });
+}
+
+// 保存前に写真を縮小する
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const rate = Math.min(1, 2000 / Math.max(img.width, img.height));
+  const c = document.createElement("canvas");
+  c.width = img.width * rate;
+  c.height = img.height * rate;
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  URL.revokeObjectURL(url);
+  return new Promise(ok => c.toBlob(ok, "image/jpeg", 0.85));
+}
+
+function showNext() {
+  if (!photos.length) return;
+  front = 1 - front;
+  const el = layers[front];
+  URL.revokeObjectURL(el.dataset.url);
+  el.dataset.url = URL.createObjectURL(photos[index++ % photos.length]);
+  el.style.backgroundImage = `linear-gradient(rgba(0,0,0,${DARKNESS}), rgba(0,0,0,${DARKNESS})), url("${el.dataset.url}")`;
+  el.classList.add("show");
+  layers[1 - front].classList.remove("show");
+}
+
+async function startSlides() {
+  photos = await store("readonly", s => s.getAll());
+  clearInterval(timer);
+  index = 0;
+  showNext();
+  timer = setInterval(showNext, SLIDE_SECONDS * 1000);
+}
+
+$("pick").onchange = async e => {
+  try {
+    for (const file of e.target.files) {
+      const blob = await shrink(file);
+      await store("readwrite", s => s.add(blob));
+    }
+    await startSlides();
+  } catch (err) {
+    alert("写真を保存できませんでした");
+  }
+  e.target.value = "";
+};
+
+$("clear").onclick = async () => {
+  if (!confirm("背景の写真をすべて削除しますか？")) return;
+  await store("readwrite", s => s.clear());
+  photos = [];
+  layers.forEach(el => el.classList.remove("show"));
+};
+
+startSlides().catch(() => {});
 </script>
 </body>
 </html>
