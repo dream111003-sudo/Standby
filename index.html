@@ -64,7 +64,7 @@
 const APPS = [
   { name:"YouTube", url:"youtube://" },
   { name:"Safari",  url:"x-safari-https://www.google.com" },
-  { name:"マップ",   url:"maps://" },
+  { name:"音楽",   url:"music.youtube://" },
   // ← ここに追加　例: { name:"LINE", url:"line://" },
 ];
 // 位置情報が使えないときの場所
@@ -189,34 +189,38 @@ async function store(mode, work) {
   });
 }
 
-// 保存前に写真を縮小する
-async function shrink(file) {
-  const url = URL.createObjectURL(file);
-  const img = new Image();
-  img.src = url;
-  await img.decode();
-  const rate = Math.min(1, 2000 / Math.max(img.width, img.height));
-  const c = document.createElement("canvas");
-  c.width = img.width * rate;
-  c.height = img.height * rate;
-  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-  URL.revokeObjectURL(url);
-  return new Promise(ok => c.toBlob(ok, "image/jpeg", 0.85));
+// 保存前に写真を縮小して、文字データにする
+function shrink(file) {
+  return new Promise((ok, ng) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const rate = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * rate);
+      c.height = Math.round(img.height * rate);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      ok(c.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); ng(new Error("写真を読み込めません")); };
+    img.src = url;
+  });
 }
 
 function showNext() {
   if (!photos.length) return;
   front = 1 - front;
   const el = layers[front];
-  URL.revokeObjectURL(el.dataset.url);
-  el.dataset.url = URL.createObjectURL(photos[index++ % photos.length]);
-  el.style.backgroundImage = `linear-gradient(rgba(0,0,0,${DARKNESS}), rgba(0,0,0,${DARKNESS})), url("${el.dataset.url}")`;
+  const photo = photos[index++ % photos.length];
+  el.style.backgroundImage = `linear-gradient(rgba(0,0,0,${DARKNESS}), rgba(0,0,0,${DARKNESS})), url("${photo}")`;
   el.classList.add("show");
   layers[1 - front].classList.remove("show");
 }
 
 async function startSlides() {
-  photos = await store("readonly", s => s.getAll());
+  const saved = await store("readonly", s => s.getAll());
+  photos = saved.filter(v => typeof v === "string");
   clearInterval(timer);
   index = 0;
   showNext();
@@ -224,14 +228,18 @@ async function startSlides() {
 }
 
 $("pick").onchange = async e => {
+  let step = "読み込み";
   try {
     for (const file of e.target.files) {
-      const blob = await shrink(file);
-      await store("readwrite", s => s.add(blob));
+      step = "読み込み";
+      const data = await shrink(file);
+      step = "保存";
+      await store("readwrite", s => s.add(data));
     }
+    step = "表示";
     await startSlides();
   } catch (err) {
-    alert("写真を保存できませんでした");
+    alert(`写真の${step}に失敗しました\n${err?.name}: ${err?.message}`);
   }
   e.target.value = "";
 };
