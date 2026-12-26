@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="デスク時計">
+<title>デスク時計</title>
+<style>
+  :root { color-scheme: dark; --bg:#000; --ink:#f2ead8; --sub:#8fa7a0; --key:#14201e; --line:#2b403c; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { height:100%; background:var(--bg); color:var(--ink); font-family:ui-rounded, -apple-system, sans-serif; }
+  body { padding:max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  main { height:100%; display:grid; gap:12px; grid-template-columns:1.7fr 1fr; grid-template-rows:1fr auto; transition:transform 1s; }
+  .clock { align-self:center; text-align:center; }
+  #time { font-size:min(20vw, 46vh); font-weight:600; line-height:1; font-variant-numeric:tabular-nums; }
+  #date { font-size:min(3.4vw, 8vh); color:var(--sub); }
+  .weather { align-self:center; border-left:2px solid var(--line); padding-left:16px; }
+  #temp { font-size:min(10vw, 22vh); font-weight:600; line-height:1.1; }
+  #sky { font-size:min(4vw, 9vh); }
+  #detail, #place { color:var(--sub); font-size:min(2.4vw, 6vh); margin-top:4px; }
+  nav { grid-column:1 / -1; display:flex; gap:10px; }
+  nav a { flex:1; padding:14px 4px; text-align:center; text-decoration:none; color:var(--ink); background:var(--key); border-radius:14px; font-size:17px; }
+  nav a:active { background:var(--line); }
+  @media (orientation:portrait) {
+    main { grid-template-columns:1fr; grid-template-rows:1fr 1fr auto; }
+    #time { font-size:30vw; } #date { font-size:5vw; }
+    .weather { border:0; padding:0; text-align:center; }
+    #temp { font-size:18vw; } #sky { font-size:7vw; } #detail, #place { font-size:4vw; }
+    nav { grid-column:auto; flex-wrap:wrap; } nav a { flex:1 1 40%; }
+  }
+</style>
+</head>
+<body>
+<main id="screen">
+  <section class="clock">
+    <div id="time">--:--</div>
+    <div id="date"></div>
+  </section>
+  <section class="weather">
+    <div id="temp">--℃</div>
+    <div id="sky">天気を取得中</div>
+    <div id="detail"></div>
+    <div id="place"></div>
+  </section>
+  <nav id="apps"></nav>
+</main>
+<script>
+// ===== ショートカット（追加はこの一覧の中に1行足す） =====
+const APPS = [
+  { name:"YouTube", url:"youtube://" },
+  { name:"Safari",  url:"x-safari-https://www.google.com" },
+  { name:"マップ",   url:"maps://" },
+  // ← ここに追加　例: { name:"LINE", url:"line://" },
+];
+// 位置情報が使えないときの場所
+const FALLBACK = { lat:35.6895, lon:139.6917, name:"東京" };
+
+const $ = id => document.getElementById(id);
+
+APPS.forEach(app => {
+  const a = document.createElement("a");
+  a.textContent = app.name;
+  a.href = app.url;
+  $("apps").appendChild(a);
+});
+
+function tick() {
+  const d = new Date();
+  $("time").textContent = d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0");
+  $("date").textContent = d.toLocaleDateString("ja-JP", { month:"long", day:"numeric", weekday:"long" });
+}
+
+function skyName(c) {
+  if (c === 0) return "☀️ 快晴";
+  if (c <= 2) return "🌤️ 晴れ";
+  if (c === 3) return "☁️ くもり";
+  if (c <= 48) return "🌫️ 霧";
+  if (c <= 67) return "🌧️ 雨";
+  if (c <= 77) return "❄️ 雪";
+  if (c <= 82) return "🌦️ にわか雨";
+  if (c <= 86) return "🌨️ にわか雪";
+  return "⛈️ 雷雨";
+}
+
+let place = FALLBACK;
+
+async function loadWeather() {
+  const url = "https://api.open-meteo.com/v1/forecast"
+    + `?latitude=${place.lat}&longitude=${place.lon}`
+    + "&current=temperature_2m,weather_code"
+    + "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+    + "&timezone=auto";
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(res.status);
+    const w = await res.json();
+    const r = Math.round;
+    $("temp").textContent = r(w.current.temperature_2m) + "℃";
+    $("sky").textContent = skyName(w.current.weather_code);
+    $("detail").textContent = `最高${r(w.daily.temperature_2m_max[0])}℃ 最低${r(w.daily.temperature_2m_min[0])}℃ 降水${w.daily.precipitation_probability_max[0]}%`;
+    const now = new Date().toLocaleTimeString("ja-JP", { hour:"2-digit", minute:"2-digit" });
+    $("place").textContent = `${place.name} ${now}更新`;
+  } catch (e) {
+    $("place").textContent = "天気を取得できません。通信を確認してください";
+  }
+}
+
+function locate() {
+  if (!navigator.geolocation) return loadWeather();
+  navigator.geolocation.getCurrentPosition(
+    p => { place = { lat:p.coords.latitude, lon:p.coords.longitude, name:"現在地" }; loadWeather(); },
+    () => loadWeather(),
+    { timeout:10000 }
+  );
+}
+
+// 画面を消さない
+async function keepAwake() {
+  try { await navigator.wakeLock.request("screen"); } catch (e) {}
+}
+
+// 焼き付き対策：1分ごとに表示を少しずらす
+function shift() {
+  const n = () => Math.round(Math.random() * 6 - 3);
+  $("screen").style.transform = `translate(${n()}px, ${n()}px)`;
+}
+
+tick(); locate(); keepAwake();
+setInterval(tick, 1000);
+setInterval(shift, 60000);
+setInterval(loadWeather, 15 * 60000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { tick(); loadWeather(); keepAwake(); }
+});
+</script>
+</body>
+</html>
